@@ -1,0 +1,5 @@
+<resources>
+    <string name="app_name">المترجم الجانبي</string>
+    <string name="accessibility_service_label">خدمة قراءة نص الشاشة</string>
+    <string name="accessibility_service_description">تقرأ النص الظاهر عند طلب ترجمته.</string>
+</resources>
