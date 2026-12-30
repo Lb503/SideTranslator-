@@ -28,7 +28,7 @@ class ScreenTextAccessibilityService : AccessibilityService() {
             takeScreenshot(
                 Display.DEFAULT_DISPLAY,
                 mainExecutor,
-                object : TakeScreenshotCallback() {
+                object : TakeScreenshotCallback {
                     override fun onSuccess(screenshot: ScreenshotResult) {
                         val hardwareBuffer = screenshot.hardwareBuffer
                         try {
