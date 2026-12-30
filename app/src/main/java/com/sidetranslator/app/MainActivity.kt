@@ -2,6 +2,7 @@ package com.sidetranslator.app
 
 import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
@@ -15,8 +16,14 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 
 class MainActivity : AppCompatActivity() {
+    private var startAfterNotificationRequest = false
     private val notificationPermission =
-        registerForActivityResult(ActivityResultContracts.RequestPermission()) { }
+        registerForActivityResult(ActivityResultContracts.RequestPermission()) {
+            if (startAfterNotificationRequest) {
+                startAfterNotificationRequest = false
+                startFloatingService()
+            }
+        }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -41,10 +48,19 @@ class MainActivity : AppCompatActivity() {
                 .coerceIn(Languages.all.indices)
         )
         sourceSpinner.onItemSelectedListener = LanguageSelectionListener {
-            preferences.edit().putInt(Languages.SOURCE_INDEX_KEY, sourceSpinner.selectedItemPosition).apply()
+            preferences.edit()
+                .putInt(Languages.SOURCE_INDEX_KEY, sourceSpinner.selectedItemPosition)
+                .apply()
         }
         targetSpinner.onItemSelectedListener = LanguageSelectionListener {
-            preferences.edit().putInt(Languages.TARGET_INDEX_KEY, targetSpinner.selectedItemPosition).apply()
+            preferences.edit()
+                .putInt(Languages.TARGET_INDEX_KEY, targetSpinner.selectedItemPosition)
+                .apply()
+        }
+        findViewById<Button>(R.id.swapLanguagesButton).setOnClickListener {
+            val sourceIndex = sourceSpinner.selectedItemPosition
+            sourceSpinner.setSelection(targetSpinner.selectedItemPosition)
+            targetSpinner.setSelection(sourceIndex)
         }
 
         findViewById<Button>(R.id.overlayPermissionButton).setOnClickListener {
@@ -52,6 +68,8 @@ class MainActivity : AppCompatActivity() {
                 startActivity(
                     Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName"))
                 )
+            } else {
+                status(getString(R.string.status_overlay, getString(R.string.status_allowed)))
             }
         }
         findViewById<Button>(R.id.accessibilitySettingsButton).setOnClickListener {
@@ -59,32 +77,70 @@ class MainActivity : AppCompatActivity() {
         }
         findViewById<Button>(R.id.startFloatingButton).setOnClickListener {
             if (!Settings.canDrawOverlays(this)) {
-                status("يرجى السماح بالظهور فوق التطبيقات أولاً")
+                status(getString(R.string.overlay_permission_required))
+                startActivity(
+                    Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName"))
+                )
                 return@setOnClickListener
             }
-            val serviceIntent = Intent(this, FloatingTranslateService::class.java)
-            ContextCompat.startForegroundService(this, serviceIntent)
-            status("تم تشغيل الزر العائم")
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) !=
+                PackageManager.PERMISSION_GRANTED
+            ) {
+                startAfterNotificationRequest = true
+                notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+            } else {
+                startFloatingService()
+            }
         }
         findViewById<Button>(R.id.stopFloatingButton).setOnClickListener {
             stopService(Intent(this, FloatingTranslateService::class.java))
-            status("تم إيقاف الزر العائم")
-        }
-
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) !=
-            android.content.pm.PackageManager.PERMISSION_GRANTED
-        ) {
-            notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
+            status(getString(R.string.status_stopped))
         }
     }
 
     override fun onResume() {
         super.onResume()
-        val overlayStatus = if (Settings.canDrawOverlays(this)) "مسموح" else "غير مسموح"
-        val accessibilityStatus =
-            if (ScreenTextAccessibilityService.instance != null) "مفعّلة" else "غير مفعّلة"
-        status("الظهور فوق التطبيقات: $overlayStatus\nإمكانية الوصول: $accessibilityStatus")
+        val overlayStatus = if (Settings.canDrawOverlays(this)) {
+            getString(R.string.status_allowed)
+        } else {
+            getString(R.string.status_not_allowed)
+        }
+        val accessibilityStatus = if (ScreenTextAccessibilityService.instance != null) {
+            getString(R.string.status_allowed)
+        } else {
+            getString(R.string.status_not_allowed)
+        }
+        val floatingStatus = if (FloatingTranslateService.isRunning) {
+            getString(R.string.status_allowed)
+        } else {
+            getString(R.string.status_not_allowed)
+        }
+        val notificationStatus = if (
+            Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) ==
+            PackageManager.PERMISSION_GRANTED
+        ) {
+            getString(R.string.status_allowed)
+        } else {
+            getString(R.string.status_not_allowed)
+        }
+        status(
+            listOf(
+                getString(R.string.status_overlay, overlayStatus),
+                getString(R.string.status_accessibility, accessibilityStatus),
+                getString(R.string.status_floating, floatingStatus),
+                getString(R.string.status_notifications, notificationStatus)
+            ).joinToString("\n")
+        )
+    }
+
+    private fun startFloatingService() {
+        ContextCompat.startForegroundService(
+            this,
+            Intent(this, FloatingTranslateService::class.java)
+        )
+        status(getString(R.string.status_running))
     }
 
     private fun status(message: String) {

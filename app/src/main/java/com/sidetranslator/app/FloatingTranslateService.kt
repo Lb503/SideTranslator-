@@ -7,18 +7,21 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.ClipData
 import android.content.ClipboardManager
-import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.graphics.PixelFormat
 import android.os.Build
 import android.os.IBinder
+import android.util.DisplayMetrics
 import android.view.Gravity
+import android.view.LayoutInflater
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewConfiguration
 import android.view.WindowManager
 import android.widget.Button
 import android.widget.TextView
+import android.widget.Toast
 import androidx.core.app.NotificationCompat
 import com.google.mlkit.common.model.DownloadConditions
 import com.google.mlkit.nl.translate.Translation
@@ -34,10 +37,14 @@ class FloatingTranslateService : Service() {
     private var activeTarget: String? = null
     private var lastTranslation = ""
     private var bubbleParams: WindowManager.LayoutParams? = null
+    private var translationRequestId = 0L
 
     override fun onCreate() {
         super.onCreate()
+        isRunning = false
+        windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
         if (!android.provider.Settings.canDrawOverlays(this)) {
+            Toast.makeText(this, R.string.overlay_permission_required, Toast.LENGTH_LONG).show()
             stopSelf()
             return
         }
@@ -52,17 +59,32 @@ class FloatingTranslateService : Service() {
         } else {
             startForeground(NOTIFICATION_ID, notification)
         }
-        windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
-        showBubble()
+        try {
+            showBubble()
+            isRunning = true
+        } catch (_: WindowManager.BadTokenException) {
+            isRunning = false
+            Toast.makeText(this, R.string.overlay_start_failed, Toast.LENGTH_LONG).show()
+            stopSelf()
+        } catch (_: SecurityException) {
+            isRunning = false
+            Toast.makeText(this, R.string.overlay_permission_required, Toast.LENGTH_LONG).show()
+            stopSelf()
+        }
     }
 
-    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int =
-        START_NOT_STICKY
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == ACTION_STOP) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
+        return START_NOT_STICKY
+    }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
     private fun showBubble() {
-        val view = layoutInflater.inflate(R.layout.layout_floating_bubble, null)
+        val view = LayoutInflater.from(this).inflate(R.layout.layout_floating_bubble, null)
         val params = WindowManager.LayoutParams(
             WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.WRAP_CONTENT,
@@ -75,39 +97,51 @@ class FloatingTranslateService : Service() {
             x = 12
             y = 240
         }
-        var downX = 0f
-        var downY = 0f
-        var startX = 0
-        var startY = 0
+        var initialTouchX = 0f
+        var initialTouchY = 0f
+        var initialX = 0
+        var initialY = 0
         var dragged = false
-        view.setOnTouchListener { _, event ->
+        val touchSlop = ViewConfiguration.get(this).scaledTouchSlop
+        view.setOnTouchListener { _: View, event: MotionEvent ->
             when (event.action) {
                 MotionEvent.ACTION_DOWN -> {
-                    downX = event.rawX
-                    downY = event.rawY
-                    startX = params.x
-                    startY = params.y
+                    initialTouchX = event.rawX
+                    initialTouchY = event.rawY
+                    initialX = params.x
+                    initialY = params.y
                     dragged = false
                     true
                 }
                 MotionEvent.ACTION_MOVE -> {
-                    val dx = (event.rawX - downX).toInt()
-                    val dy = (event.rawY - downY).toInt()
-                    if (kotlin.math.abs(dx) > 8 || kotlin.math.abs(dy) > 8) dragged = true
+                    val dx: Int = (event.rawX - initialTouchX).toInt()
+                    val dy: Int = (event.rawY - initialTouchY).toInt()
+                    if (kotlin.math.abs(dx) > touchSlop || kotlin.math.abs(dy) > touchSlop) {
+                        dragged = true
+                    }
                     if (dragged) {
-                        params.x = (startX - dx).coerceAtLeast(0)
-                        params.y = (startY + dy).coerceAtLeast(0)
+                        val display = DisplayMetrics()
+                        @Suppress("DEPRECATION")
+                        windowManager.defaultDisplay.getMetrics(display)
+                        val bubbleWidth = view.width.takeIf { it > 0 } ?: dpToPx(56)
+                        val bubbleHeight = view.height.takeIf { it > 0 } ?: dpToPx(56)
+                        params.x = (initialX - dx).coerceIn(0, (display.widthPixels - bubbleWidth).coerceAtLeast(0))
+                        params.y = (initialY + dy).coerceIn(0, (display.heightPixels - bubbleHeight).coerceAtLeast(0))
                         windowManager.updateViewLayout(view, params)
                     }
                     true
                 }
                 MotionEvent.ACTION_UP -> {
-                    if (!dragged) togglePanel()
+                    if (!dragged) view.performClick()
+                    true
+                }
+                MotionEvent.ACTION_CANCEL -> {
                     true
                 }
                 else -> true
             }
         }
+        view.setOnClickListener { togglePanel() }
         windowManager.addView(view, params)
         bubble = view
         bubbleParams = params
@@ -118,27 +152,36 @@ class FloatingTranslateService : Service() {
             removePanel()
             return
         }
-        val view = layoutInflater.inflate(R.layout.layout_floating_panel, null)
+        val view = LayoutInflater.from(this).inflate(R.layout.layout_floating_panel, null)
+        val display = DisplayMetrics()
+        @Suppress("DEPRECATION")
+        windowManager.defaultDisplay.getMetrics(display)
         val params = WindowManager.LayoutParams(
-            WindowManager.LayoutParams.WRAP_CONTENT,
-            WindowManager.LayoutParams.WRAP_CONTENT,
+            minOf(dpToPx(340), display.widthPixels - dpToPx(24)),
+            minOf(dpToPx(560), display.heightPixels - dpToPx(32)),
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
                 WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.END
-            x = 76
-            y = (bubbleParams?.y ?: 240).coerceAtLeast(0)
+            x = dpToPx(72)
+            y = (bubbleParams?.y ?: dpToPx(120))
+                .coerceIn(0, (display.heightPixels - height).coerceAtLeast(0))
         }
         val (source, target) = selectedLanguages()
-        view.findViewById<TextView>(R.id.languagePairText).text =
-            "${source.displayName} ← ${target.displayName}"
+        val languagePairTextView = view.findViewById<TextView>(R.id.languagePairText)
+        languagePairTextView.textDirection = View.TEXT_DIRECTION_LTR
+        languagePairTextView.text = getString(
+            R.string.language_pair,
+            source.displayName,
+            target.displayName
+        )
         view.findViewById<Button>(R.id.closePanelButton).setOnClickListener { removePanel() }
         view.findViewById<Button>(R.id.translateScreenButton).setOnClickListener {
             val text = ScreenTextAccessibilityService.instance?.extractVisibleText().orEmpty()
             if (text.isBlank()) {
-                showMessage("تعذر قراءة النص. فعّل خدمة إمكانية الوصول أو استخدم النص المنسوخ.")
+                showMessage(getString(R.string.accessibility_disabled_message))
             } else {
                 translate(text)
             }
@@ -147,33 +190,53 @@ class FloatingTranslateService : Service() {
             val clipboard = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
             val text = clipboard.primaryClip?.takeIf { it.itemCount > 0 }
                 ?.getItemAt(0)?.coerceToText(this)?.toString().orEmpty()
-            if (text.isBlank()) showMessage("لا يوجد نص في الحافظة") else translate(text)
+            if (text.isBlank()) showMessage(getString(R.string.no_clipboard_text)) else translate(text)
         }
         view.findViewById<Button>(R.id.copyTranslationButton).setOnClickListener {
             if (lastTranslation.isBlank()) {
-                showMessage("لا توجد ترجمة لنسخها")
+                showMessage(getString(R.string.translation_not_ready))
             } else {
                 val clipboard = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
                 clipboard.setPrimaryClip(ClipData.newPlainText("translation", lastTranslation))
-                showMessage("تم نسخ الترجمة")
+                Toast.makeText(this, R.string.translation_copied, Toast.LENGTH_SHORT).show()
             }
         }
-        windowManager.addView(view, params)
-        panel = view
+        try {
+            windowManager.addView(view, params)
+            panel = view
+        } catch (_: WindowManager.BadTokenException) {
+            Toast.makeText(this, R.string.overlay_start_failed, Toast.LENGTH_LONG).show()
+        } catch (_: SecurityException) {
+            Toast.makeText(this, R.string.overlay_permission_required, Toast.LENGTH_LONG).show()
+        }
     }
 
     private fun translate(text: String) {
+        val input = text.trim()
+        val targetPanel = panel ?: return
+        val originalView = targetPanel.findViewById<TextView>(R.id.originalText)
+        val translatedView = targetPanel.findViewById<TextView>(R.id.translatedText)
+        val requestId = ++translationRequestId
+        lastTranslation = ""
+        if (input.isEmpty()) {
+            translatedView.text = getString(R.string.empty_text)
+            return
+        }
+
         val (source, target) = selectedLanguages()
-        val originalView = panel?.findViewById<TextView>(R.id.originalText)
-        val translatedView = panel?.findViewById<TextView>(R.id.translatedText)
-        originalView?.text = text
-        translatedView?.text = "جارٍ تجهيز نموذج الترجمة..."
+        originalView.text = input
         if (activeSource != source.mlKitCode || activeTarget != target.mlKitCode) {
             translator?.close()
             translator = null
             activeSource = source.mlKitCode
             activeTarget = target.mlKitCode
         }
+        if (source.mlKitCode == target.mlKitCode) {
+            lastTranslation = input
+            translatedView.text = getString(R.string.same_language_result, target.displayName, input)
+            return
+        }
+        translatedView.text = getString(R.string.translation_preparing)
         val currentTranslator = translator ?: Translation.getClient(
             TranslatorOptions.Builder()
                 .setSourceLanguage(source.mlKitCode)
@@ -182,22 +245,34 @@ class FloatingTranslateService : Service() {
         ).also { translator = it }
 
         currentTranslator.downloadModelIfNeeded(DownloadConditions.Builder().build())
-            .addOnSuccessListener {
-                currentTranslator.translate(text)
-                    .addOnSuccessListener { result ->
+            .addOnSuccessListener modelDownloaded@{
+                if (!isCurrentRequest(requestId, targetPanel)) return@modelDownloaded
+                translatedView.text = getString(R.string.translation_in_progress)
+                currentTranslator.translate(input)
+                    .addOnSuccessListener translationSucceeded@{ result ->
+                        if (!isCurrentRequest(requestId, targetPanel)) return@translationSucceeded
                         lastTranslation = result
-                        translatedView?.text = result
+                        translatedView.text = result
                     }
-                    .addOnFailureListener { error ->
-                        translatedView?.text = "فشلت الترجمة: ${error.localizedMessage ?: "خطأ غير معروف"}"
+                    .addOnFailureListener translationFailed@{ error ->
+                        if (!isCurrentRequest(requestId, targetPanel)) return@translationFailed
+                        translatedView.text = getString(
+                            R.string.translation_failed,
+                            error.localizedMessage ?: getString(R.string.unknown_error)
+                        )
                     }
             }
-            .addOnFailureListener { error ->
-                translatedView?.text =
-                    "تعذر تنزيل نموذج اللغة. تحقق من اتصال الإنترنت ثم أعد المحاولة: " +
-                        (error.localizedMessage ?: "خطأ غير معروف")
+            .addOnFailureListener modelDownloadFailed@{ error ->
+                if (!isCurrentRequest(requestId, targetPanel)) return@modelDownloadFailed
+                translatedView.text = getString(
+                    R.string.model_download_failed,
+                    error.localizedMessage ?: getString(R.string.unknown_error)
+                )
             }
     }
+
+    private fun isCurrentRequest(requestId: Long, targetPanel: View): Boolean =
+        requestId == translationRequestId && panel === targetPanel
 
     private fun selectedLanguages(): Pair<SupportedLanguage, SupportedLanguage> {
         val preferences = getSharedPreferences(Languages.PREFERENCES_NAME, MODE_PRIVATE)
@@ -217,16 +292,20 @@ class FloatingTranslateService : Service() {
     }
 
     private fun removePanel() {
-        panel?.let { windowManager.removeView(it) }
+        translationRequestId++
+        panel?.takeIf { it.isAttachedToWindow }?.let { windowManager.removeView(it) }
         panel = null
     }
 
     override fun onDestroy() {
-        removePanel()
-        bubble?.let { windowManager.removeView(it) }
+        if (::windowManager.isInitialized) {
+            removePanel()
+            bubble?.takeIf { it.isAttachedToWindow }?.let { windowManager.removeView(it) }
+        }
         bubble = null
         translator?.close()
         translator = null
+        isRunning = false
         super.onDestroy()
     }
 
@@ -234,7 +313,7 @@ class FloatingTranslateService : Service() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val channel = NotificationChannel(
                 CHANNEL_ID,
-                "الترجمة العائمة",
+                getString(R.string.notification_channel_name),
                 NotificationManager.IMPORTANCE_LOW
             )
             getSystemService(NotificationManager::class.java).createNotificationChannel(channel)
@@ -250,15 +329,33 @@ class FloatingTranslateService : Service() {
         )
         return NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.sym_def_app_icon)
-            .setContentTitle("المترجم الجانبي")
-            .setContentText("الزر العائم جاهز للترجمة")
+            .setContentTitle(getString(R.string.app_name))
+            .setContentText(getString(R.string.notification_content))
             .setContentIntent(openApp)
+            .addAction(
+                android.R.drawable.ic_menu_close_clear_cancel,
+                getString(R.string.stop_floating_button),
+                PendingIntent.getService(
+                    this,
+                    STOP_REQUEST_CODE,
+                    Intent(this, FloatingTranslateService::class.java).setAction(ACTION_STOP),
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                )
+            )
             .setOngoing(true)
             .build()
     }
 
+    private fun dpToPx(dp: Int): Int = (dp * resources.displayMetrics.density).toInt()
+
     companion object {
+        @Volatile
+        var isRunning = false
+            private set
+
         private const val CHANNEL_ID = "floating_translation"
         private const val NOTIFICATION_ID = 101
+        private const val STOP_REQUEST_CODE = 102
+        private const val ACTION_STOP = "com.sidetranslator.app.action.STOP_FLOATING"
     }
 }
