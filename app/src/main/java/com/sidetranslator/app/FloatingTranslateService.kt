@@ -11,7 +11,9 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.graphics.PixelFormat
 import android.os.Build
+import android.os.Handler
 import android.os.IBinder
+import android.os.Looper
 import android.util.DisplayMetrics
 import android.view.Gravity
 import android.view.LayoutInflater
@@ -27,17 +29,27 @@ import com.google.mlkit.common.model.DownloadConditions
 import com.google.mlkit.nl.translate.Translation
 import com.google.mlkit.nl.translate.Translator
 import com.google.mlkit.nl.translate.TranslatorOptions
+import com.google.mlkit.vision.common.InputImage
+import com.google.mlkit.vision.text.TextRecognition
+import com.google.mlkit.vision.text.TextRecognizer
+import com.google.mlkit.vision.text.japanese.JapaneseTextRecognizerOptions
+import com.google.mlkit.vision.text.korean.KoreanTextRecognizerOptions
+import com.google.mlkit.vision.text.latin.TextRecognizerOptions
 
 class FloatingTranslateService : Service() {
     private lateinit var windowManager: WindowManager
     private var bubble: View? = null
     private var panel: View? = null
     private var translator: Translator? = null
+    private val mainHandler = Handler(Looper.getMainLooper())
     private var activeSource: String? = null
     private var activeTarget: String? = null
     private var lastTranslation = ""
     private var bubbleParams: WindowManager.LayoutParams? = null
+    private var panelParams: WindowManager.LayoutParams? = null
     private var translationRequestId = 0L
+    private var screenshotPending = false
+    private var screenshotRunnable: Runnable? = null
 
     override fun onCreate() {
         super.onCreate()
@@ -186,6 +198,9 @@ class FloatingTranslateService : Service() {
                 translate(text)
             }
         }
+        view.findViewById<Button>(R.id.captureScreenImageButton).setOnClickListener {
+            captureAndTranslateScreenImage()
+        }
         view.findViewById<Button>(R.id.translateClipboardButton).setOnClickListener {
             val clipboard = getSystemService(CLIPBOARD_SERVICE) as ClipboardManager
             val text = clipboard.primaryClip?.takeIf { it.itemCount > 0 }
@@ -204,11 +219,104 @@ class FloatingTranslateService : Service() {
         try {
             windowManager.addView(view, params)
             panel = view
+            panelParams = params
         } catch (_: WindowManager.BadTokenException) {
             Toast.makeText(this, R.string.overlay_start_failed, Toast.LENGTH_LONG).show()
         } catch (_: SecurityException) {
             Toast.makeText(this, R.string.overlay_permission_required, Toast.LENGTH_LONG).show()
         }
+    }
+
+    private fun captureAndTranslateScreenImage() {
+        if (screenshotPending) return
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+            showMessage(getString(R.string.screenshot_api_unavailable))
+            return
+        }
+        val accessibilityService = ScreenTextAccessibilityService.instance
+        if (accessibilityService == null) {
+            showMessage(getString(R.string.screenshot_permission_required))
+            return
+        }
+
+        screenshotPending = true
+        showMessage(getString(R.string.screenshot_capturing))
+        detachOverlaysForCapture()
+        val runnable = Runnable {
+            screenshotRunnable = null
+            if (!isRunning || !screenshotPending) return@Runnable
+            accessibilityService.captureScreen { result ->
+                if (!isRunning) {
+                    result.getOrNull()?.recycle()
+                    return@captureScreen
+                }
+                attachOverlaysAfterCapture()
+                screenshotPending = false
+                result.fold(
+                    onSuccess = ::recognizeScreenshot,
+                    onFailure = { error ->
+                        val failureDetails = error.message?.let { "\n$it" }.orEmpty()
+                        showMessage(getString(R.string.screenshot_failed) + failureDetails)
+                    }
+                )
+            }
+        }
+        screenshotRunnable = runnable
+        mainHandler.postDelayed(runnable, SCREENSHOT_SETTLE_DELAY_MS)
+    }
+
+    private fun detachOverlaysForCapture() {
+        panel?.takeIf { it.isAttachedToWindow }?.let(windowManager::removeViewImmediate)
+        bubble?.takeIf { it.isAttachedToWindow }?.let(windowManager::removeViewImmediate)
+    }
+
+    private fun attachOverlaysAfterCapture() {
+        if (!isRunning) return
+        try {
+            bubble?.takeIf { !it.isAttachedToWindow }?.let { view ->
+                bubbleParams?.let { windowManager.addView(view, it) }
+            }
+            panel?.takeIf { !it.isAttachedToWindow }?.let { view ->
+                panelParams?.let { windowManager.addView(view, it) }
+            }
+        } catch (_: WindowManager.BadTokenException) {
+            Toast.makeText(this, R.string.overlay_start_failed, Toast.LENGTH_LONG).show()
+        } catch (_: SecurityException) {
+            Toast.makeText(this, R.string.overlay_permission_required, Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private fun recognizeScreenshot(bitmap: android.graphics.Bitmap) {
+        val sourceLanguage = selectedLanguages().first
+        val recognizer: TextRecognizer = when (sourceLanguage.mlKitCode) {
+            "ja" -> TextRecognition.getClient(JapaneseTextRecognizerOptions.Builder().build())
+            "ko" -> TextRecognition.getClient(KoreanTextRecognizerOptions.Builder().build())
+            "en", "fr", "es", "de", "tr", "it" ->
+                TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS)
+            else -> {
+                bitmap.recycle()
+                showMessage(getString(R.string.screenshot_ocr_unsupported))
+                return
+            }
+        }
+
+        showMessage(getString(R.string.screenshot_processing))
+        recognizer.process(InputImage.fromBitmap(bitmap, 0))
+            .addOnSuccessListener { visionText ->
+                val recognizedText = visionText.text.trim()
+                if (recognizedText.isEmpty()) {
+                    showMessage(getString(R.string.screenshot_no_text))
+                } else {
+                    translate(recognizedText)
+                }
+            }
+            .addOnFailureListener {
+                showMessage(getString(R.string.screenshot_ocr_failed))
+            }
+            .addOnCompleteListener {
+                recognizer.close()
+                bitmap.recycle()
+            }
     }
 
     private fun translate(text: String) {
@@ -295,9 +403,13 @@ class FloatingTranslateService : Service() {
         translationRequestId++
         panel?.takeIf { it.isAttachedToWindow }?.let { windowManager.removeView(it) }
         panel = null
+        panelParams = null
     }
 
     override fun onDestroy() {
+        screenshotPending = false
+        screenshotRunnable?.let(mainHandler::removeCallbacks)
+        screenshotRunnable = null
         if (::windowManager.isInitialized) {
             removePanel()
             bubble?.takeIf { it.isAttachedToWindow }?.let { windowManager.removeView(it) }
@@ -357,5 +469,6 @@ class FloatingTranslateService : Service() {
         private const val NOTIFICATION_ID = 101
         private const val STOP_REQUEST_CODE = 102
         private const val ACTION_STOP = "com.sidetranslator.app.action.STOP_FLOATING"
+        private const val SCREENSHOT_SETTLE_DELAY_MS = 250L
     }
 }

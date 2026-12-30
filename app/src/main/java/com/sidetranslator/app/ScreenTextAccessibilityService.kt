@@ -1,9 +1,15 @@
 package com.sidetranslator.app
 
 import android.accessibilityservice.AccessibilityService
+import android.accessibilityservice.AccessibilityService.ScreenshotResult
+import android.accessibilityservice.AccessibilityService.TakeScreenshotCallback
+import android.graphics.Bitmap
+import android.os.Build
+import android.view.Display
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
+import androidx.annotation.RequiresApi
 import java.util.ArrayDeque
 
 class ScreenTextAccessibilityService : AccessibilityService() {
@@ -15,6 +21,55 @@ class ScreenTextAccessibilityService : AccessibilityService() {
     override fun onAccessibilityEvent(event: AccessibilityEvent?) = Unit
 
     override fun onInterrupt() = Unit
+
+    @RequiresApi(Build.VERSION_CODES.R)
+    fun captureScreen(onResult: (Result<Bitmap>) -> Unit) {
+        try {
+            takeScreenshot(
+                Display.DEFAULT_DISPLAY,
+                mainExecutor,
+                object : TakeScreenshotCallback {
+                    override fun onSuccess(screenshot: ScreenshotResult) {
+                        val hardwareBuffer = screenshot.hardwareBuffer
+                        try {
+                            val hardwareBitmap = Bitmap.wrapHardwareBuffer(
+                                hardwareBuffer,
+                                screenshot.colorSpace
+                            )
+                            val bitmap = hardwareBitmap?.copy(Bitmap.Config.ARGB_8888, false)
+                            if (bitmap == null) {
+                                onResult(
+                                    Result.failure(IllegalStateException("Unable to copy screenshot"))
+                                )
+                            } else {
+                                onResult(Result.success(bitmap))
+                            }
+                        } catch (error: IllegalStateException) {
+                            onResult(Result.failure(error))
+                        } catch (error: IllegalArgumentException) {
+                            onResult(Result.failure(error))
+                        } finally {
+                            hardwareBuffer.close()
+                        }
+                    }
+
+                    override fun onFailure(errorCode: Int) {
+                        onResult(
+                            Result.failure(
+                                IllegalStateException(
+                                    getString(R.string.screenshot_error_code, errorCode)
+                                )
+                            )
+                        )
+                    }
+                }
+            )
+        } catch (error: SecurityException) {
+            onResult(Result.failure(error))
+        } catch (error: IllegalStateException) {
+            onResult(Result.failure(error))
+        }
+    }
 
     override fun onDestroy() {
         if (instance === this) instance = null

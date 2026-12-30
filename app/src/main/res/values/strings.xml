@@ -10,7 +10,7 @@
     <string name="setup_title">إعداد سريع</string>
     <string name="overlay_permission_button">السماح بالظهور فوق التطبيقات</string>
     <string name="accessibility_settings_button">إعداد قراءة نص الشاشة</string>
-    <string name="accessibility_hint">قراءة الشاشة اختيارية؛ يمكنك الترجمة من الحافظة دون تفعيلها.</string>
+    <string name="accessibility_hint">فعّلها لترجمة النصوص الظاهرة أو التقاط الشاشة وترجمة النص داخل الصور. يمكنك أيضاً الترجمة من الحافظة.</string>
     <string name="start_floating_button">بدء الترجمة العائمة</string>
     <string name="stop_floating_button">إيقاف الترجمة العائمة</string>
     <string name="status_ready">امنح إذن الظهور فوق التطبيقات ثم ابدأ الترجمة.</string>
@@ -29,6 +29,17 @@
     <string name="language_pair">%1$s  →  %2$s</string>
     <string name="close_panel">إغلاق لوحة الترجمة</string>
     <string name="translate_screen">ترجمة نص الشاشة</string>
+    <string name="capture_screen_image">التقاط الشاشة وترجمة الصورة</string>
+    <string name="screenshot_privacy_hint">تُحلّل اللقطة على جهازك ولا تُحفظ. أخفينا اللوحة قبل الالتقاط.</string>
+    <string name="screenshot_permission_required">فعّل خدمة قراءة الشاشة واسمح لها بالتقاط الشاشة من إعدادات إمكانية الوصول.</string>
+    <string name="screenshot_api_unavailable">التقاط الشاشة يتطلب Android 11 أو أحدث. استخدم ترجمة النص أو الحافظة بدلاً من ذلك.</string>
+    <string name="screenshot_capturing">جارٍ التقاط الشاشة…</string>
+    <string name="screenshot_processing">تم التقاط الشاشة. جارٍ التعرّف على النص…</string>
+    <string name="screenshot_failed">تعذر التقاط الشاشة. تأكد من تفعيل خدمة قراءة الشاشة وحاول مجدداً.</string>
+    <string name="screenshot_no_text">لم يُعثر على نص واضح في الصورة. قرّب النص أو استخدم لقطة أوضح.</string>
+    <string name="screenshot_ocr_unsupported">التعرّف على الصور يدعم حالياً النصوص اللاتينية واليابانية والكورية. يمكنك نسخ النص من اللغات الأخرى وترجمته من الحافظة.</string>
+    <string name="screenshot_ocr_failed">تعذر قراءة النص من الصورة. جرّب لقطة أوضح أو استخدم الحافظة.</string>
+    <string name="screenshot_error_code">رمز الخطأ: %1$d</string>
     <string name="translate_clipboard">ترجمة النص المنسوخ</string>
     <string name="original_text_title">النص الأصلي</string>
     <string name="translated_text_title">الترجمة</string>
@@ -45,5 +56,5 @@
     <string name="unknown_error">خطأ غير معروف</string>
     <string name="accessibility_disabled_message">تعذر قراءة النص. فعّل خدمة قراءة الشاشة أو استخدم النص المنسوخ.</string>
     <string name="accessibility_service_label">خدمة قراءة نص الشاشة</string>
-    <string name="accessibility_service_description">تقرأ النص الظاهر عند طلب ترجمته فقط.</string>
+    <string name="accessibility_service_description">تقرأ النص الظاهر أو تلتقط الشاشة عند طلب الترجمة فقط.</string>
 </resources>
