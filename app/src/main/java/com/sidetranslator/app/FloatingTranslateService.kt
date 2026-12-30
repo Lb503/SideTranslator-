@@ -14,6 +14,7 @@ import android.graphics.PixelFormat
 import android.os.Build
 import android.os.IBinder
 import android.view.Gravity
+import android.view.LayoutInflater
 import android.view.MotionEvent
 import android.view.View
 import android.view.WindowManager
@@ -62,7 +63,7 @@ class FloatingTranslateService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     private fun showBubble() {
-        val view = layoutInflater.inflate(R.layout.layout_floating_bubble, null)
+        val view = LayoutInflater.from(this).inflate(R.layout.layout_floating_bubble, null)
         val params = WindowManager.LayoutParams(
             WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.WRAP_CONTENT,
@@ -75,28 +76,28 @@ class FloatingTranslateService : Service() {
             x = 12
             y = 240
         }
-        var downX = 0f
-        var downY = 0f
-        var startX = 0
-        var startY = 0
+        var initialTouchX: Float = 0f
+        var initialTouchY: Float = 0f
+        var initialX: Int = 0
+        var initialY: Int = 0
         var dragged = false
-        view.setOnTouchListener { _, event ->
+        view.setOnTouchListener { _: View, event: MotionEvent ->
             when (event.action) {
                 MotionEvent.ACTION_DOWN -> {
-                    downX = event.rawX
-                    downY = event.rawY
-                    startX = params.x
-                    startY = params.y
+                    initialTouchX = event.rawX
+                    initialTouchY = event.rawY
+                    initialX = params.x
+                    initialY = params.y
                     dragged = false
                     true
                 }
                 MotionEvent.ACTION_MOVE -> {
-                    val dx = (event.rawX - downX).toInt()
-                    val dy = (event.rawY - downY).toInt()
+                    val dx: Int = (event.rawX - initialTouchX).toInt()
+                    val dy: Int = (event.rawY - initialTouchY).toInt()
                     if (kotlin.math.abs(dx) > 8 || kotlin.math.abs(dy) > 8) dragged = true
                     if (dragged) {
-                        params.x = (startX - dx).coerceAtLeast(0)
-                        params.y = (startY + dy).coerceAtLeast(0)
+                        params.x = (initialX - dx).coerceAtLeast(0)
+                        params.y = (initialY + dy).coerceAtLeast(0)
                         windowManager.updateViewLayout(view, params)
                     }
                     true
@@ -118,7 +119,7 @@ class FloatingTranslateService : Service() {
             removePanel()
             return
         }
-        val view = layoutInflater.inflate(R.layout.layout_floating_panel, null)
+        val view = LayoutInflater.from(this).inflate(R.layout.layout_floating_panel, null)
         val params = WindowManager.LayoutParams(
             WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.WRAP_CONTENT,
@@ -132,8 +133,8 @@ class FloatingTranslateService : Service() {
             y = (bubbleParams?.y ?: 240).coerceAtLeast(0)
         }
         val (source, target) = selectedLanguages()
-        view.findViewById<TextView>(R.id.languagePairText).text =
-            "${source.displayName} ← ${target.displayName}"
+        val languagePairTextView = view.findViewById<TextView>(R.id.languagePairText)
+        languagePairTextView.setText("${source.displayName} ← ${target.displayName}")
         view.findViewById<Button>(R.id.closePanelButton).setOnClickListener { removePanel() }
         view.findViewById<Button>(R.id.translateScreenButton).setOnClickListener {
             val text = ScreenTextAccessibilityService.instance?.extractVisibleText().orEmpty()
