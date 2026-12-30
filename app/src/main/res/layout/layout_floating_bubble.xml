@@ -4,9 +4,11 @@
     android:layout_height="56dp"
     android:background="@drawable/bg_bubble"
     android:clickable="true"
+    android:contentDescription="@string/start_floating_button"
     android:focusable="false"
     android:gravity="center"
-    android:text="ترجم"
+    android:text="@string/bubble_label"
+    android:importantForAccessibility="yes"
     android:textColor="#FFFFFFFF"
     android:textSize="13sp"
     android:textStyle="bold" />
