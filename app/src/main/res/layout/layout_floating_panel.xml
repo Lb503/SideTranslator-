@@ -34,6 +34,22 @@
     </LinearLayout>
 
     <com.google.android.material.button.MaterialButton
+        android:id="@+id/captureScreenImageButton"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:minHeight="52dp"
+        android:text="@string/capture_screen_image" />
+
+    <TextView
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:paddingStart="6dp"
+        android:paddingEnd="6dp"
+        android:text="@string/screenshot_privacy_hint"
+        android:textColor="#CCFFFFFF"
+        android:textSize="12sp" />
+
+    <com.google.android.material.button.MaterialButton
         android:id="@+id/translateScreenButton"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
